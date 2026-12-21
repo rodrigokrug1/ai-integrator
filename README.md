@@ -23,6 +23,7 @@ Roda na sua máquina. É feito em .NET 10 e Blazor.
 - [Console (opcional)](#console-opcional)
 - [Estrutura do repositório](#estrutura-do-repositório)
 - [Limitações conhecidas](#limitações-conhecidas)
+- [Licença](#licença)
 
 ---
 
@@ -348,3 +349,9 @@ docs/imagens/                 imagens deste README
 - **IAs via API não executam o app:** avaliam pelo código, pelo CI e pelas evidências que o Claude traz.
 - **PDF em IAs via API:** depende do provedor aceitar arquivos no endpoint de Chat Completions.
 - **Sem autenticação:** o portal é de um usuário só e roda localmente.
+
+---
+
+## Licença
+
+Distribuído sob a licença MIT. Veja [LICENSE](LICENSE).
