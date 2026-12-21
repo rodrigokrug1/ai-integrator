@@ -1,0 +1,399 @@
+@page "/projetos/{Id}"
+@using System.Text.Json
+@using AiIntegrator.Tools
+@inject PortalStore Store
+@inject AgentTester Tester
+@inject NavigationManager Nav
+@inject ChatManager Chats
+
+<PageTitle>@(isNew ? "Novo projeto" : project.Name) — Integrador de IA</PageTitle>
+
+<div class="page">
+    <div class="page-header">
+        <div>
+            <a class="muted" href="">← Chat</a>
+            <h1>@(isNew ? "Novo projeto" : project.Name)</h1>
+        </div>
+        <div class="actions">
+            @if (!isNew)
+            {
+                @if (confirmDelete)
+                {
+                    <button class="btn danger" @onclick="Delete">Confirmar exclusão</button>
+                    <button class="btn" @onclick="() => confirmDelete = false">Cancelar</button>
+                }
+                else
+                {
+                    <button class="btn" @onclick="() => confirmDelete = true">Excluir</button>
+                }
+            }
+            <button class="btn primary" @onclick="Save">Salvar</button>
+        </div>
+    </div>
+
+    @if (message is not null)
+    {
+        <div class="alert @(messageOk ? "ok" : "")">@message</div>
+    }
+
+    <section class="panel">
+        <h2>Projeto</h2>
+        <div class="grid">
+            <label>Nome <input @bind="project.Name" /></label>
+            <label>Identificador
+                <input @bind="project.Id" disabled="@(!isNew)" placeholder="gerado a partir do nome" />
+            </label>
+            <label class="span2">Pasta do projeto (workspace)
+                <input @bind="project.Workspace" placeholder="C:\projetos\meu-app (a pasta do repositório)" />
+            </label>
+            <label>Seu nome na conversa <input @bind="project.HumanName" placeholder="Como as IAs vão te chamar" /></label>
+            <label>Token de encerramento <input @bind="project.StopToken" /></label>
+            <label>Rodadas por mensagem (sem pausa)
+                <input type="number" min="1" max="30" @bind="project.MaxRounds" />
+            </label>
+            <label>Trocas automáticas entre IAs por mensagem
+                <input type="number" min="0" max="20" @bind="project.MaxHandoffs" title="Quando uma IA pede algo a outra (Nome: ou @@Nome), a citada responde em seguida, até este limite" />
+            </label>
+            <label class="check">
+                <input type="checkbox" @bind="project.PauseEachRound" />
+                Uma rodada por mensagem (recomendado)
+            </label>
+            <label class="check">
+                <input type="checkbox" @bind="project.AttachGitDiffStat" />
+                Anexar git diff --stat após cada fala do Claude Code
+            </label>
+            <label>Repositórios git na pasta (separados por vírgula)
+                <input @bind="gitRepos" placeholder="backend, frontend (vazio = a própria pasta)" />
+            </label>
+        </div>
+    </section>
+
+    <section class="panel">
+        <h2>Contexto do projeto</h2>
+        <p class="muted">
+            Vai para todas as IAs em todo chat (no system prompt): o que é o projeto, quem faz o quê, convenções e limites.
+            Não é uma tarefa: o assunto de cada chat vem da sua primeira mensagem.
+        </p>
+        <textarea class="mission" rows="18" @bind="project.ProjectContext"></textarea>
+    </section>
+
+    <section class="panel">
+        <h2>Contexto do repositório</h2>
+        <p class="muted">
+            Comandos e arquivos lidos na pasta do projeto no início de cada chat e no botão "↻ Contexto do repositório" (issues, PRs, status).
+            JSON: <code>[{ "Title": "...", "Command": "gh", "Args": "issue list ..." }, { "Title": "...", "File": "docs/ESTADO.md" }]</code>
+        </p>
+        <textarea class="code" rows="8" @bind="startupContextJson"></textarea>
+    </section>
+
+    <section class="panel">
+        <div class="panel-header">
+            <h2>Agentes</h2>
+            <div class="actions">
+                <button class="btn" @onclick="AddClaudeCode">+ Claude Code</button>
+                <button class="btn" @onclick="AddApiAgent">+ IA via API</button>
+            </div>
+        </div>
+        <p class="muted">A ordem da lista é a ordem de fala em cada rodada.</p>
+
+        @for (var index = 0; index < forms.Count; index++)
+        {
+            var i = index;
+            var f = forms[i];
+            var a = f.Agent;
+            <div class="agent-card" style="--agent-color:@AgentAppearance.ColorFor(a, i)">
+                <div class="agent-head">
+                    <span class="avatar">@AgentAppearance.Initials(a.Name)</span>
+                    <input class="agent-name" @bind="a.Name" />
+                    <span class="tag">@(a.Type == "ClaudeCode" ? "Claude Code (assinatura)" : "API compatível com OpenAI")</span>
+                    <label class="check"><input type="checkbox" @bind="a.Enabled" /> ativo</label>
+                    <div class="actions">
+                        <button class="btn small" title="Falar antes" @onclick="() => Move(i, -1)" disabled="@(i == 0)">↑</button>
+                        <button class="btn small" title="Falar depois" @onclick="() => Move(i, 1)" disabled="@(i == forms.Count - 1)">↓</button>
+                        <button class="btn small" @onclick="() => Test(f)" disabled="@f.Testing">@(f.Testing ? "Testando…" : "Testar")</button>
+                        <button class="btn small danger" @onclick="() => forms.RemoveAt(i)">Remover</button>
+                    </div>
+                </div>
+                @if (f.TestResult is not null)
+                {
+                    <div class="test-result">@f.TestResult</div>
+                }
+
+                <div class="grid">
+                    <label>Cor <input type="color" value="@AgentAppearance.ColorFor(a, i)" @onchange="e => a.Color = e.Value?.ToString()" /></label>
+                    <label class="span2">Papel
+                        <textarea rows="3" @bind="a.Role"></textarea>
+                    </label>
+                    <label class="span2">Regras de resposta (formato, tamanho)
+                        <textarea rows="3" @bind="a.ResponseRules"></textarea>
+                    </label>
+                </div>
+
+                @if (a.Type == "ClaudeCode")
+                {
+                    <div class="grid">
+                        <label>Executável <input @bind="a.Executable" placeholder="claude ou claude.cmd" /></label>
+                        <label>Modelo
+                            <input @bind="a.ClaudeModel" list="claude-models" placeholder="padrão da conta" />
+                        </label>
+                        <label>Modo de permissão
+                            <select @bind="a.PermissionMode">
+                                <option value="acceptEdits">acceptEdits — edita arquivos, comandos só da lista</option>
+                                <option value="default">default — só o que estiver na lista</option>
+                                <option value="plan">plan — só planeja, não altera nada</option>
+                            </select>
+                        </label>
+                        <label>Turnos internos por fala <input type="number" min="1" @bind="a.MaxTurnsPerCall" /></label>
+                        <label>Timeout por fala (min) <input type="number" min="1" @bind="a.TimeoutMinutes" /></label>
+                        <label class="span2">Comandos permitidos (um por linha)
+                            <textarea class="code" rows="8" @bind="f.Allowed"></textarea>
+                        </label>
+                        <label class="span2">Comandos bloqueados (um por linha)
+                            <textarea class="code" rows="5" @bind="f.Disallowed"></textarea>
+                        </label>
+                    </div>
+                }
+                else
+                {
+                    <div class="grid">
+                        <label class="span2">Endpoint
+                            <input @bind="a.Endpoint" list="endpoints" placeholder="https://api.meta.ai/v1" />
+                        </label>
+                        <label>Modelo <input @bind="a.Model" placeholder="muse-spark-1.1" /></label>
+                        <label>Chave da API
+                            <input type="password" @bind="f.NewKey" autocomplete="off"
+                                   placeholder="@(a.ApiKeyProtected is not null ? "•••••••• salva — digite para trocar" : "cole a chave")" />
+                        </label>
+                        <label>Ou variável de ambiente <input @bind="a.ApiKeyEnv" placeholder="@($"{a.Name.ToUpperInvariant()}_API_KEY")" /></label>
+                        @if (a.ApiKeyProtected is not null)
+                        {
+                            <label class="check"><input type="checkbox" @bind="f.RemoveKey" /> remover a chave salva</label>
+                        }
+                        <label>Raciocínio
+                            <select @bind="a.ReasoningEffort">
+                                <option value="">padrão do modelo</option>
+                                <option value="low">low</option>
+                                <option value="medium">medium</option>
+                                <option value="high">high</option>
+                            </select>
+                        </label>
+                        <label>Temperatura <input type="number" step="0.1" min="0" max="2" @bind="a.Temperature" /></label>
+                        <label>Máx. tokens de saída <input type="number" min="1" @bind="a.MaxOutputTokens" /></label>
+                        <label>US$/milhão entrada <input type="number" step="0.01" min="0" @bind="f.PriceIn" /></label>
+                        <label>US$/milhão entrada em cache <input type="number" step="0.01" min="0" @bind="f.PriceCached" /></label>
+                        <label>US$/milhão saída <input type="number" step="0.01" min="0" @bind="f.PriceOut" /></label>
+                        <label class="span2">Ferramentas do GitHub (JSON, vazio = sem acesso)
+                            <textarea class="code" rows="6" @bind="f.GitHubToolsJson"
+                                      placeholder='{ "Enabled": true, "Repos": ["dono/repo"], "AllowWrite": true, "AllowedLabels": ["bug"], "Signature": "— Muse (QA)" }'></textarea>
+                        </label>
+                    </div>
+                }
+            </div>
+        }
+    </section>
+</div>
+
+<datalist id="endpoints">
+    <option value="https://api.meta.ai/v1">Meta (Muse)</option>
+    <option value="https://api.openai.com/v1">OpenAI</option>
+    <option value="https://generativelanguage.googleapis.com/v1beta/openai/">Google Gemini</option>
+    <option value="https://openrouter.ai/api/v1">OpenRouter</option>
+    <option value="http://localhost:11434/v1">Ollama (local)</option>
+</datalist>
+<datalist id="claude-models">
+    <option value="sonnet"></option>
+    <option value="opus"></option>
+    <option value="haiku"></option>
+</datalist>
+
+@code {
+    [Parameter] public string Id { get; set; } = "";
+    [SupplyParameterFromQuery(Name = "importado")] public int? Imported { get; set; }
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = true,
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    };
+
+    private OrchestratorConfig project = new();
+    private List<AgentForm> forms = [];
+    private bool isNew;
+    private string gitRepos = "";
+    private string startupContextJson = "[]";
+    private string? message;
+    private bool messageOk;
+    private bool confirmDelete;
+
+    private sealed class AgentForm
+    {
+        public required AgentConfig Agent { get; init; }
+        public string Allowed { get; set; } = "";
+        public string Disallowed { get; set; } = "";
+        public string GitHubToolsJson { get; set; } = "";
+        public string NewKey { get; set; } = "";
+        public bool RemoveKey { get; set; }
+        public decimal PriceIn { get; set; }
+        public decimal PriceCached { get; set; }
+        public decimal PriceOut { get; set; }
+        public string? TestResult { get; set; }
+        public bool Testing { get; set; }
+    }
+
+    protected override void OnParametersSet()
+    {
+        isNew = Id == "novo";
+        project = isNew ? NewProject() : Store.Get(Id) ?? NewProject();
+        if (!isNew && Store.Get(Id) is null)
+        {
+            isNew = true;
+            message = $"Projeto '{Id}' não encontrado. Criando um novo.";
+        }
+        if (Imported == 1)
+        {
+            message = "Projeto importado. Confira a pasta do projeto, os repositórios (contexto e ferramentas do GitHub) e cadastre as chaves de API: elas não vêm na exportação.";
+            messageOk = true;
+        }
+        if (string.IsNullOrWhiteSpace(project.ProjectContext)) project.ProjectContext = Store.Context(project);
+        gitRepos = string.Join(", ", project.GitRepos);
+        startupContextJson = JsonSerializer.Serialize(project.StartupContext, Json);
+        forms = project.Agents.Select(ToForm).ToList();
+    }
+
+    private static AgentForm ToForm(AgentConfig agent) => new()
+    {
+        Agent = agent,
+        Allowed = string.Join("\n", agent.AllowedTools),
+        Disallowed = string.Join("\n", agent.DisallowedTools),
+        GitHubToolsJson = agent.GitHubTools is null ? "" : JsonSerializer.Serialize(agent.GitHubTools, Json),
+        PriceIn = agent.Pricing?.InputPerMillion ?? 0,
+        PriceCached = agent.Pricing?.CachedInputPerMillion ?? 0,
+        PriceOut = agent.Pricing?.OutputPerMillion ?? 0
+    };
+
+    private static OrchestratorConfig NewProject() => ProjectTemplates.NewProject();
+
+    private void AddClaudeCode() => forms.Add(ToForm(ProjectTemplates.NewClaudeCode(UniqueName("Claude"))));
+
+    private void AddApiAgent() => forms.Add(ToForm(ProjectTemplates.NewApiAgent(UniqueName("Muse"))));
+
+    private string UniqueName(string baseName)
+    {
+        var name = baseName;
+        for (var n = 2; forms.Any(f => f.Agent.Name.Equals(name, StringComparison.OrdinalIgnoreCase)); n++)
+            name = $"{baseName}{n}";
+        return name;
+    }
+
+    private void Move(int index, int delta)
+    {
+        var item = forms[index];
+        forms.RemoveAt(index);
+        forms.Insert(index + delta, item);
+    }
+
+    private async Task Test(AgentForm form)
+    {
+        form.Testing = true;
+        form.TestResult = null;
+        StateHasChanged();
+        try
+        {
+            ApplyPricing(form);
+            var key = form.NewKey.Length > 0 ? form.NewKey : Store.ResolveApiKey(form.Agent);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            form.TestResult = await Tester.TestAsync(form.Agent, key, project.Workspace, timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            form.TestResult = "❌ Sem resposta em 60 segundos.";
+        }
+        finally
+        {
+            form.Testing = false;
+        }
+    }
+
+    private void Save()
+    {
+        messageOk = false;
+        try
+        {
+            Validate();
+
+            project.GitRepos = gitRepos.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+            project.StartupContext = string.IsNullOrWhiteSpace(startupContextJson)
+                ? []
+                : JsonSerializer.Deserialize<List<StartupContextItem>>(startupContextJson) ?? [];
+            if (isNew)
+            {
+                project.Id = PortalStore.Slug(string.IsNullOrWhiteSpace(project.Id) ? project.Name : project.Id);
+                if (Store.Get(project.Id) is not null) throw new InvalidOperationException($"Já existe um projeto '{project.Id}'.");
+                project.RunsDir = $"runs/{project.Id}";
+            }
+
+            foreach (var form in forms)
+            {
+                var agent = form.Agent;
+                agent.AllowedTools = Lines(form.Allowed);
+                agent.DisallowedTools = Lines(form.Disallowed);
+                agent.GitHubTools = string.IsNullOrWhiteSpace(form.GitHubToolsJson)
+                    ? null
+                    : JsonSerializer.Deserialize<GitHubToolsConfig>(form.GitHubToolsJson);
+                if (string.IsNullOrWhiteSpace(agent.ReasoningEffort)) agent.ReasoningEffort = null;
+                ApplyPricing(form);
+
+                if (form.RemoveKey) Store.SetApiKey(agent, null);
+                else if (form.NewKey.Length > 0) Store.SetApiKey(agent, form.NewKey);
+                form.NewKey = "";
+                form.RemoveKey = false;
+            }
+            project.Agents = forms.Select(f => f.Agent).ToList();
+
+            Store.Save(project);
+            if (Store.ActiveProjectId is null) Store.ActiveProjectId = project.Id;
+            Chats.ReloadProject();
+            message = "Salvo. Os chats passam a usar a nova configuração na próxima mensagem.";
+            messageOk = true;
+
+            if (isNew)
+            {
+                if (Chats.RunningChatId is null) Chats.SwitchProject(project.Id);
+                Nav.NavigateTo($"projetos/{project.Id}");
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or JsonException)
+        {
+            message = ex.Message;
+        }
+    }
+
+    private void Validate()
+    {
+        if (string.IsNullOrWhiteSpace(project.Name)) throw new InvalidOperationException("Informe o nome do projeto.");
+        if (string.IsNullOrWhiteSpace(project.Workspace)) throw new InvalidOperationException("Informe a pasta do projeto.");
+        if (!Directory.Exists(project.Workspace)) throw new InvalidOperationException($"A pasta '{project.Workspace}' não existe nesta máquina.");
+        if (string.IsNullOrWhiteSpace(project.HumanName)) throw new InvalidOperationException("Informe o seu nome na conversa.");
+
+        var names = forms.Select(f => f.Agent.Name.Trim()).ToList();
+        if (names.Any(string.IsNullOrWhiteSpace)) throw new InvalidOperationException("Todo agente precisa de nome.");
+        if (names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Count)
+            throw new InvalidOperationException("Os agentes precisam de nomes diferentes.");
+        if (names.Any(n => n.Equals(project.HumanName, StringComparison.OrdinalIgnoreCase) || n == ConversationEngine.OrchestratorName))
+            throw new InvalidOperationException($"Nenhum agente pode se chamar '{project.HumanName}' ou '{ConversationEngine.OrchestratorName}'.");
+    }
+
+    private static void ApplyPricing(AgentForm form) =>
+        form.Agent.Pricing = form.PriceIn == 0 && form.PriceCached == 0 && form.PriceOut == 0
+            ? null
+            : new PricingConfig { InputPerMillion = form.PriceIn, CachedInputPerMillion = form.PriceCached, OutputPerMillion = form.PriceOut };
+
+    private static List<string> Lines(string text) =>
+        text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+
+    private void Delete()
+    {
+        Store.Delete(project.Id);
+        Nav.NavigateTo("projetos");
+    }
+}

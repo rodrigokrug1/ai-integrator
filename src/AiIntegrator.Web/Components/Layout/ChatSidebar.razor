@@ -1,0 +1,108 @@
+@implements IDisposable
+@inject ChatManager Chats
+@inject NavigationManager Nav
+@inject PortalStore Store
+
+<nav class="sidebar">
+    <div class="brand">
+        <span class="brand-mark">⇄</span>
+        <div>Integrador de IA</div>
+    </div>
+
+    @{ var projects = Store.Projects; }
+    @if (projects.Count > 0)
+    {
+        <select class="project-select" value="@Chats.Project?.Id" @onchange="ChangeProject"
+                disabled="@(Chats.RunningChatId is not null)" title="Projeto">
+            @foreach (var p in projects)
+            {
+                <option value="@p.Id">📁 @p.Name</option>
+            }
+            <option value="@NewProject">+ Novo projeto…</option>
+        </select>
+        <a class="btn primary new-chat" href="">+ Novo chat</a>
+    }
+    else
+    {
+        <a class="btn primary new-chat" href="projetos/novo">+ Criar projeto</a>
+    }
+
+    <div class="chat-list">
+        @foreach (var group in Chats.ListChats().GroupBy(c => Group(c.UpdatedAt)))
+        {
+            <div class="chat-group">@group.Key</div>
+            @foreach (var chat in group)
+            {
+                <NavLink class="chat-item" href="@($"chat/{chat.Id}")" title="@chat.Title">
+                    @if (Chats.RunningChatId == chat.Id)
+                    {
+                        <span class="running" title="Agentes trabalhando"></span>
+                    }
+                    <span class="chat-title">@chat.Title</span>
+                </NavLink>
+            }
+        }
+    </div>
+
+    <div class="sidebar-footer">
+        @if (Chats.Project is { } current)
+        {
+            <NavLink class="nav-item" href="@($"projetos/{current.Id}")">⚙️ Configurações do projeto</NavLink>
+        }
+        <NavLink class="nav-item" href="projetos" Match="NavLinkMatch.All">🗂️ Projetos</NavLink>
+    </div>
+</nav>
+
+@code {
+    protected override void OnInitialized()
+    {
+        Chats.Changed += OnChanged;
+        Nav.LocationChanged += OnLocationChanged;
+    }
+
+    private const string NewProject = "__novo__";
+
+    private void ChangeProject(ChangeEventArgs e)
+    {
+        var id = e.Value?.ToString();
+        if (id == NewProject)
+        {
+            Nav.NavigateTo("projetos/novo");
+            return;
+        }
+        if (id is null || id == Chats.Project?.Id) return;
+        try
+        {
+            Chats.SwitchProject(id);
+            Nav.NavigateTo("");
+        }
+        catch (InvalidOperationException)
+        {
+            // Rodada em andamento: o seletor já fica desabilitado nesse caso.
+        }
+    }
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) =>
+        InvokeAsync(StateHasChanged);
+
+    private static string Group(DateTime when)
+    {
+        var days = (DateTime.Today - when.Date).Days;
+        return days switch
+        {
+            0 => "Hoje",
+            1 => "Ontem",
+            < 7 => "Últimos 7 dias",
+            < 30 => "Últimos 30 dias",
+            _ => when.ToString("MMMM 'de' yyyy", new System.Globalization.CultureInfo("pt-BR"))
+        };
+    }
+
+    public void Dispose()
+    {
+        Chats.Changed -= OnChanged;
+        Nav.LocationChanged -= OnLocationChanged;
+    }
+}

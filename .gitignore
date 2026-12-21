@@ -1,0 +1,8 @@
+bin/
+obj/
+runs/
+data/
+_arquivos-antigos/
+.vs/
+.idea/
+*.user

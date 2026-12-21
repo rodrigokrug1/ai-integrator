@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AiIntegrator.Core/AiIntegrator.Core.csproj" />
+    <Project Path="src/AiIntegrator/AiIntegrator.csproj" />
+    <Project Path="src/AiIntegrator.Web/AiIntegrator.Web.csproj" />
+  </Folder>
+</Solution>

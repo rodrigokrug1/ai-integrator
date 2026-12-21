@@ -1,0 +1,107 @@
+@page "/projetos"
+@inject PortalStore Store
+@inject ChatManager Chats
+@inject NavigationManager Nav
+
+<PageTitle>Projetos — Integrador de IA</PageTitle>
+
+<div class="page">
+    <div class="page-header">
+        <div>
+            <h1>Projetos</h1>
+            <p class="muted">Cada projeto tem a sua pasta, o seu contexto e o seu time de IAs. Os chats ficam separados por projeto.</p>
+        </div>
+        <div class="actions">
+            <label class="btn" title="Importa um projeto exportado (.json). Chaves de API não vêm junto.">
+                ⬆ Importar
+                <InputFile OnChange="Import" accept=".json" style="display:none" />
+            </label>
+            <a class="btn primary" href="projetos/novo">+ Novo projeto</a>
+        </div>
+    </div>
+
+    @if (message is not null)
+    {
+        <div class="alert @(messageOk ? "ok" : "")" @onclick="() => message = null">@message</div>
+    }
+
+    @if (Store.Projects.Count == 0)
+    {
+        <div class="panel empty-panel">
+            <h2>Nenhum projeto ainda</h2>
+            <p class="muted">
+                Crie um projeto apontando para a pasta do seu repositório, ou importe um projeto exportado por outra pessoa.
+                Há um exemplo para importar em <code>exemplos/projeto-exemplo.json</code>.
+            </p>
+        </div>
+    }
+
+    <div class="cards">
+        @foreach (var project in Store.Projects)
+        {
+            var active = project.Id == Chats.Project?.Id;
+            <div class="card @(active ? "active" : "")">
+                <div class="card-title">
+                    <strong>@project.Name</strong>
+                    @if (active)
+                    {
+                        <span class="tag">aberto</span>
+                    }
+                </div>
+                <code class="muted">@project.Workspace</code>
+                <div class="chips">
+                    @for (var i = 0; i < project.Agents.Count; i++)
+                    {
+                        var agent = project.Agents[i];
+                        <span class="chip @(agent.Enabled ? "" : "off")">
+                            <span class="dot" style="background:@AgentAppearance.ColorFor(agent, i)"></span>@agent.Name
+                        </span>
+                    }
+                </div>
+                <div class="actions">
+                    @if (!active)
+                    {
+                        <button class="btn small primary" @onclick="() => Open(project.Id)" disabled="@(Chats.RunningChatId is not null)">Abrir chats</button>
+                    }
+                    <a class="btn small" href="projetos/@project.Id">Configurar</a>
+                    <a class="btn small" href="projetos/@project.Id/exportar" download title="Baixa o projeto em JSON, sem chaves de API">⬇ Exportar</a>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private string? message;
+    private bool messageOk;
+
+    private void Open(string id)
+    {
+        try
+        {
+            Chats.SwitchProject(id);
+            Nav.NavigateTo("");
+        }
+        catch (InvalidOperationException ex)
+        {
+            message = ex.Message;
+            messageOk = false;
+        }
+    }
+
+    private async Task Import(InputFileChangeEventArgs e)
+    {
+        try
+        {
+            await using var stream = e.File.OpenReadStream(2 * 1024 * 1024);
+            using var reader = new StreamReader(stream);
+            var project = Store.Import(await reader.ReadToEndAsync());
+            Nav.NavigateTo($"projetos/{project.Id}?importado=1");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Text.Json.JsonException or IOException)
+        {
+            message = $"Não foi possível importar: {ex.Message}";
+            messageOk = false;
+        }
+    }
+}

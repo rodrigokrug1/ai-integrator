@@ -1,0 +1,395 @@
+@page "/"
+@page "/chat/{ChatId}"
+@implements IDisposable
+@inject ChatManager Chats
+@inject MarkdownRenderer Markdown
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<PageTitle>@(engine?.State.DisplayTitle ?? "Novo chat") — Integrador de IA</PageTitle>
+
+<div class="chat-page">
+    <header class="chat-header">
+        @if (engine is null)
+        {
+            <div class="session-title"><strong>Novo chat</strong></div>
+        }
+        else
+        {
+            <div class="session-title">
+                @if (renaming)
+                {
+                    <input class="title-input" @bind="titleDraft" @bind:event="oninput" @onkeydown="RenameKey" @onblur="ConfirmRename" autofocus />
+                }
+                else
+                {
+                    <strong class="chat-name" title="Clique para renomear" @onclick="StartRename">@engine.State.DisplayTitle</strong>
+                }
+                <span class="muted">rodada @engine.State.Round · US$ @engine.State.Costs.Values.Sum().ToString("0.00")</span>
+            </div>
+            <div class="actions">
+                @if (IsRunningHere)
+                {
+                    <button class="btn danger" @onclick="Chats.Stop">■ Parar rodada</button>
+                }
+                else if (confirmDelete)
+                {
+                    <button class="btn danger" @onclick="Delete">Confirmar exclusão</button>
+                    <button class="btn" @onclick="() => confirmDelete = false">Cancelar</button>
+                }
+                else
+                {
+                    <button class="btn" @onclick="() => Do(() => Chats.RefreshContext(ChatId!))" disabled="@AnyRunning"
+                            title="Lê de novo issues, PRs e status do repositório e coloca no chat">↻ Contexto do repositório</button>
+                    <button class="btn" @onclick="() => Do(() => Chats.Continue(ChatId!))" disabled="@AnyRunning">▶ Mais uma rodada</button>
+                    <button class="btn" title="Excluir chat" @onclick="() => confirmDelete = true">🗑</button>
+                }
+            </div>
+        }
+    </header>
+
+    @if (error is not null)
+    {
+        <div class="alert" @onclick="() => error = null">@error</div>
+    }
+    @if (AnyRunning && !IsRunningHere)
+    {
+        <div class="notice">
+            Os agentes estão trabalhando em outro chat (<a href="@($"chat/{Chats.RunningChatId}")">abrir</a>).
+            Este chat pode receber mensagens quando eles terminarem.
+        </div>
+    }
+
+    <div class="chat-body">
+        <section class="messages" @ref="messagesElement">
+            @if (engine is null)
+            {
+                @if (Chats.Project is null)
+                {
+                    <div class="empty">
+                        <h2>Bem-vindo ao Integrador de IA</h2>
+                        <p>Um chat em grupo com o Claude Code e outras IAs trabalhando no seu repositório, cada uma com um papel.</p>
+                        <p>Para começar, crie um projeto apontando para a pasta do seu repositório, ou importe um projeto exportado.</p>
+                        <div class="actions center">
+                            <a class="btn primary" href="projetos/novo">Criar projeto</a>
+                            <a class="btn" href="projetos">Importar projeto</a>
+                        </div>
+                    </div>
+                }
+                else
+                {
+                <div class="empty">
+                    <h2>Sobre o que vamos conversar?</h2>
+                    <p>Todas as IAs do projeto entram no chat já com o contexto do projeto e com as issues e PRs abertos.</p>
+                    @if (Chats.Project is { } project)
+                    {
+                        <div class="chips center">
+                            @for (var i = 0; i < project.Agents.Count; i++)
+                            {
+                                var agent = project.Agents[i];
+                                if (!agent.Enabled) continue;
+                                <span class="chip"><span class="dot" style="background:@AgentAppearance.ColorFor(agent, i)"></span>@agent.Name</span>
+                            }
+                        </div>
+                    }
+                </div>
+                }
+            }
+            else
+            {
+                foreach (var message in messages)
+                {
+                    var look = AgentAppearance.For(message.Speaker, Chats.Project);
+                    var meta = TranscriptFile.Meta(message);
+                    <article class="msg @look.Kind" style="--agent-color: @look.Color">
+                        <div class="avatar">@look.Initials</div>
+                        <div class="bubble">
+                            <div class="meta">
+                                <span class="name">@message.Speaker</span>
+                                <span class="label">@look.Label</span>
+                                <time>@message.At.ToString("dd/MM HH:mm")</time>
+                                @if (meta.Length > 0)
+                                {
+                                    <span class="usage">@meta</span>
+                                }
+                            </div>
+                            @if (look.Kind == "system" && message.Text.Length > 400)
+                            {
+                                <details>
+                                    <summary>@FirstLine(message.Text)</summary>
+                                    <div class="md">@Markdown.Render(message)</div>
+                                </details>
+                            }
+                            else
+                            {
+                                <div class="md">@Markdown.Render(message)</div>
+                            }
+                            @if (message.Attachments is { Count: > 0 } files)
+                            {
+                                <div class="attachments">
+                                    @foreach (var file in files)
+                                    {
+                                        var url = $"anexos/{ChatId}/{Uri.EscapeDataString(file.Name)}";
+                                        @if (file.IsImage)
+                                        {
+                                            <a class="thumb" href="@url" target="_blank" title="@file.Name"><img src="@url" alt="@file.Name" loading="lazy" /></a>
+                                        }
+                                        else
+                                        {
+                                            <a class="file-chip" href="@url" target="_blank">📄 @file.Name <small>@Size(file.Size)</small></a>
+                                        }
+                                    }
+                                </div>
+                            }
+                        </div>
+                    </article>
+                }
+
+                @if (IsRunningHere)
+                {
+                    foreach (var (agent, status) in Chats.Activity)
+                    {
+                        var look = AgentAppearance.For(agent, Chats.Project);
+                        <article class="msg typing" style="--agent-color: @look.Color">
+                            <div class="avatar">@look.Initials</div>
+                            <div class="bubble">
+                                <span class="dots"><i></i><i></i><i></i></span>
+                                <strong>@agent</strong> <span class="muted">@status.Text · @Elapsed(status.Since)</span>
+                            </div>
+                        </article>
+                    }
+                }
+            }
+        </section>
+
+        <aside class="participants">
+            <h3>Participantes</h3>
+            @if (Chats.Project is { } current)
+            {
+                <div class="participant">
+                    <span class="dot" style="background:#2563eb"></span>
+                    <div><strong>@current.HumanName</strong><small>você</small></div>
+                </div>
+                @for (var i = 0; i < current.Agents.Count; i++)
+                {
+                    var agent = current.Agents[i];
+                    if (!agent.Enabled) continue;
+                    var busy = IsRunningHere && Chats.Activity.ContainsKey(agent.Name);
+                    <div class="participant @(busy ? "busy" : "")" title="@agent.Role">
+                        <span class="dot" style="background:@AgentAppearance.ColorFor(agent, i)"></span>
+                        <div>
+                            <strong>@agent.Name</strong>
+                            <small>@AgentAppearance.Describe(agent)</small>
+                            @if (busy)
+                            {
+                                <small class="status">@Chats.Activity[agent.Name].Text</small>
+                            }
+                            @if (engine?.State.Costs.TryGetValue(agent.Name, out var cost) == true && cost > 0)
+                            {
+                                <small>US$ @cost.ToString("0.0000")@(agent.Type == "ClaudeCode" ? " (crédito SDK)" : "")</small>
+                            }
+                        </div>
+                    </div>
+                }
+            }
+            <p class="hint">Sem menção, todos respondem na ordem. Use <code>@@Nome</code> para falar só com um agente.</p>
+        </aside>
+    </div>
+
+    <footer class="composer" id="composer-area">
+        @if (pending.Count > 0)
+        {
+            <div class="pending">
+                @for (var i = 0; i < pending.Count; i++)
+                {
+                    var index = i;
+                    <span class="file-chip">📎 @pending[i].Name <small>@Size(pending[i].Content.LongLength)</small>
+                        <button class="chip-remove" title="Remover" @onclick="() => pending.RemoveAt(index)">×</button>
+                    </span>
+                }
+            </div>
+        }
+        <div class="composer-row">
+        <label class="btn attach" title="Anexar fotos, PDFs ou arquivos de texto (também dá para colar ou arrastar aqui)">
+            📎
+            <InputFile id="attach" OnChange="OnFilesSelected" multiple accept="@AttachmentTypes.Accept" />
+        </label>
+        <textarea id="composer" rows="3" @bind="draft" @bind:event="oninput"
+                  placeholder="@(engine is null ? "Comece um assunto… (Enter envia, Shift+Enter quebra linha)" : "Mensagem para o chat… (Enter envia, Shift+Enter quebra linha)")"></textarea>
+        <button id="send" class="btn primary" @onclick="Send" disabled="@(AnyRunning || Chats.Project is null)">Enviar</button>
+        </div>
+    </footer>
+</div>
+
+@code {
+    [Parameter] public string? ChatId { get; set; }
+
+    private ConversationEngine? engine;
+    private ElementReference messagesElement;
+    private TurnMessage[] messages = [];
+    private int renderedCount = -1;
+    private string draft = "";
+    private string? error;
+    private bool renaming;
+    private string titleDraft = "";
+    private bool confirmDelete;
+    private Timer? ticker;
+
+    private bool AnyRunning => Chats.RunningChatId is not null;
+    private bool IsRunningHere => ChatId is not null && Chats.RunningChatId == ChatId;
+    private readonly List<UploadedFile> pending = [];
+    private bool CanSend => !AnyRunning && (!string.IsNullOrWhiteSpace(draft) || pending.Count > 0);
+
+    protected override void OnInitialized()
+    {
+        Chats.Changed += OnChanged;
+        ticker = new Timer(_ => { if (IsRunningHere) InvokeAsync(StateHasChanged); }, null, 1000, 1000);
+    }
+
+    protected override void OnParametersSet()
+    {
+        renaming = false;
+        confirmDelete = false;
+        error = null;
+        engine = null;
+        if (ChatId is not null)
+        {
+            try
+            {
+                engine = Chats.Open(ChatId);
+            }
+            catch (InvalidOperationException ex)
+            {
+                error = ex.Message;
+            }
+        }
+        Refresh();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await JS.InvokeVoidAsync("iaChat.bindComposer", "composer", "send", "attach", "composer-area");
+
+        if (messages.Length != renderedCount)
+        {
+            renderedCount = messages.Length;
+            await JS.InvokeVoidAsync("iaChat.scrollToBottom", messagesElement);
+        }
+    }
+
+    private void Refresh() => messages = engine?.SnapshotMessages() ?? [];
+
+    private void OnChanged() => InvokeAsync(() =>
+    {
+        Refresh();
+        StateHasChanged();
+    });
+
+    private void Send()
+    {
+        if (!CanSend) return;
+        var text = draft.Trim();
+        var files = pending.ToList();
+        draft = "";
+        pending.Clear();
+        if (engine is null) Do(() => Nav.NavigateTo($"chat/{Chats.StartChat(text, files)}"));
+        else Do(() => Chats.Send(ChatId!, text, files));
+
+        if (error is not null)
+        {
+            draft = text;
+            pending.AddRange(files);
+        }
+    }
+
+    private async Task OnFilesSelected(InputFileChangeEventArgs e)
+    {
+        error = null;
+        foreach (var file in e.GetMultipleFiles(AttachmentTypes.MaxFilesPerMessage))
+        {
+            if (pending.Count >= AttachmentTypes.MaxFilesPerMessage)
+            {
+                error = $"No máximo {AttachmentTypes.MaxFilesPerMessage} arquivos por mensagem.";
+                break;
+            }
+            if (AttachmentTypes.Resolve(file.Name) is not { } type)
+            {
+                error = $"\"{file.Name}\" não é aceito. Envie {AttachmentTypes.Supported}.";
+                continue;
+            }
+            if (file.Size > AttachmentTypes.MaxBytes)
+            {
+                error = $"\"{file.Name}\" passa de {Size(AttachmentTypes.MaxBytes)}.";
+                continue;
+            }
+
+            await using var stream = file.OpenReadStream(AttachmentTypes.MaxBytes);
+            using var buffer = new MemoryStream();
+            await stream.CopyToAsync(buffer);
+            pending.Add(new UploadedFile(file.Name, type, buffer.ToArray()));
+        }
+    }
+
+    private static string Size(long bytes)
+    {
+        if (bytes >= 1024 * 1024) return $"{bytes / 1024.0 / 1024.0:0.0} MB";
+        return bytes >= 1024 ? $"{bytes / 1024.0:0} KB" : $"{bytes} B";
+    }
+
+    private void StartRename()
+    {
+        titleDraft = engine?.State.DisplayTitle ?? "";
+        renaming = true;
+    }
+
+    private void RenameKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") ConfirmRename();
+        if (e.Key == "Escape") renaming = false;
+    }
+
+    private void ConfirmRename()
+    {
+        if (!renaming) return;
+        renaming = false;
+        Do(() => Chats.Rename(ChatId!, titleDraft));
+    }
+
+    private void Delete()
+    {
+        Do(() =>
+        {
+            Chats.Delete(ChatId!);
+            Nav.NavigateTo("");
+        });
+    }
+
+    private void Do(Action action)
+    {
+        try
+        {
+            error = null;
+            action();
+        }
+        catch (InvalidOperationException ex)
+        {
+            error = ex.Message;
+        }
+        Refresh();
+    }
+
+    private static string FirstLine(string text) => text.Split('\n', 2)[0].TrimEnd(':');
+
+    private static string Elapsed(DateTime since)
+    {
+        var span = DateTime.Now - since;
+        return span.TotalMinutes >= 1 ? $"{(int)span.TotalMinutes}min {span.Seconds:00}s" : $"{span.Seconds}s";
+    }
+
+    public void Dispose()
+    {
+        Chats.Changed -= OnChanged;
+        ticker?.Dispose();
+    }
+}
