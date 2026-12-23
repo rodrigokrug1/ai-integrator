@@ -1,5 +1,6 @@
 bin/
 obj/
+publish/
 runs/
 data/
 _arquivos-antigos/

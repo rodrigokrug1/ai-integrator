@@ -27,12 +27,19 @@ public sealed class PortalStore
     public string RootDir { get; }
     private string DataFile => Path.Combine(RootDir, "data", "portal.json");
 
-    public PortalStore(IDataProtectionProvider dataProtection, IWebHostEnvironment env, ILogger<PortalStore> logger)
+    /// <remarks>
+    /// A pasta de dados é, nesta ordem: a configuração "DataRoot" (appsettings.json ao lado do .exe ou
+    /// variável de ambiente DataRoot); a pasta do repositório acima do portal (vale para "dotnet run" e para
+    /// o executável publicado dentro do repositório, ex.: publish/); ou a própria pasta do portal.
+    /// </remarks>
+    public PortalStore(IDataProtectionProvider dataProtection, IWebHostEnvironment env, IConfiguration configuration, ILogger<PortalStore> logger)
     {
         // Propósito mantido com o nome antigo (IaIntegrator): mudá-lo invalidaria as chaves já salvas.
         _protector = dataProtection.CreateProtector("IaIntegrator.ApiKeys.v1");
         _logger = logger;
-        RootDir = FindRoot(env.ContentRootPath);
+        RootDir = configuration["DataRoot"] is { Length: > 0 } configured
+            ? Path.GetFullPath(configured)
+            : FindRoot(env.ContentRootPath);
         _data = File.Exists(DataFile) ? Read() : new PortalData();
     }
 

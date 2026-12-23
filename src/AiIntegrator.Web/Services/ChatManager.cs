@@ -20,6 +20,21 @@ public sealed class ChatManager(PortalStore store, ILogger<ChatManager> logger)
     /// <summary>Algo mudou: mensagem nova, agente começou/terminou, chat criado/renomeado/excluído.</summary>
     public event Action? Changed;
 
+    /// <summary>Uma IA falou no chat que está rodando (para o contador de não lidas no título da aba).</summary>
+    public event Action<string>? AgentReplied;
+
+    /// <summary>A rodada terminou e o chat espera por você. Base das notificações do navegador.</summary>
+    public event Action<RoundNotice>? RoundEnded;
+
+    /// <param name="Speakers">Quem falou na rodada, na ordem.</param>
+    /// <param name="Preview">Início da última fala de uma IA (ou do orquestrador, se nenhuma IA falou).</param>
+    /// <param name="Problem">A rodada terminou com erro ou foi interrompida.</param>
+    public sealed record RoundNotice(string ChatId, string ChatTitle, IReadOnlyList<string> Speakers, string Preview, bool Problem);
+
+    private readonly List<string> _roundSpeakers = [];
+    private TurnMessage? _roundLastAgent;
+    private TurnMessage? _roundLastSystem;
+
     public sealed record AgentStatus(string Text, DateTime Since);
     public sealed record ChatSummary(string Id, string Title, DateTime UpdatedAt, int Messages, decimal Cost);
 
@@ -205,7 +220,7 @@ public sealed class ChatManager(PortalStore store, ILogger<ChatManager> logger)
 
         project.ProjectContext = store.Context(project);
         var engine = new ConversationEngine(project, AgentFactory.Create(project, store.ResolveApiKey), state, store.RunsDir(project));
-        engine.MessageAdded += _ => OnMessage(engine);
+        engine.MessageAdded += message => OnMessage(engine, message);
         engine.AgentActivity += OnActivity;
         _open[state.RunId] = engine;
         UpdateSummary(engine);
@@ -277,26 +292,33 @@ public sealed class ChatManager(PortalStore store, ILogger<ChatManager> logger)
             EnsureIdle();
             RunningChatId = engine.State.RunId;
             _cts = cts = new CancellationTokenSource();
+            _roundSpeakers.Clear();
+            _roundLastAgent = null;
+            _roundLastSystem = null;
         }
         Notify();
 
         _ = Task.Run(async () =>
         {
+            var failed = false;
             try
             {
                 await work(cts.Token);
             }
             catch (OperationCanceledException)
             {
+                failed = true;
                 engine.AddSystemMessage("Rodada interrompida por você. O estado foi salvo.");
             }
             catch (Exception ex)
             {
+                failed = true;
                 logger.LogError(ex, "Falha na rodada do chat {Chat}", engine.State.RunId);
                 engine.AddSystemMessage($"Erro na rodada: {ex.Message}");
             }
             finally
             {
+                var notice = BuildNotice(engine, failed);
                 lock (_sync)
                 {
                     RunningChatId = null;
@@ -305,6 +327,7 @@ public sealed class ChatManager(PortalStore store, ILogger<ChatManager> logger)
                 lock (_activity) _activity.Clear();
                 cts.Dispose();
                 Notify();
+                RoundEnded?.Invoke(notice);
             }
         });
     }
@@ -318,10 +341,38 @@ public sealed class ChatManager(PortalStore store, ILogger<ChatManager> logger)
             .ToDictionary(s => s.RunId, Summarize);
     }
 
-    private void OnMessage(ConversationEngine engine)
+    private void OnMessage(ConversationEngine engine, TurnMessage message)
     {
         UpdateSummary(engine);
+        var replied = false;
+        lock (_sync)
+        {
+            if (engine.State.RunId == RunningChatId)
+            {
+                if (message.Speaker == ConversationEngine.OrchestratorName) _roundLastSystem = message;
+                else if (message.Speaker != engine.Config.HumanName)
+                {
+                    _roundLastAgent = message;
+                    if (!_roundSpeakers.Contains(message.Speaker)) _roundSpeakers.Add(message.Speaker);
+                    replied = true;
+                }
+            }
+        }
         Notify();
+        if (replied) AgentReplied?.Invoke(engine.State.RunId);
+    }
+
+    private RoundNotice BuildNotice(ConversationEngine engine, bool failed)
+    {
+        lock (_sync)
+        {
+            var last = _roundLastAgent ?? _roundLastSystem;
+            var preview = last?.Text ?? "";
+            preview = System.Text.RegularExpressions.Regex.Replace(preview, @"(?m)^\s*(#+|>|[-*]|\d+\.)\s+|[`*_]", "");
+            preview = System.Text.RegularExpressions.Regex.Replace(preview, @"\s+", " ").Trim();
+            if (preview.Length > 160) preview = preview[..157].TrimEnd() + "...";
+            return new RoundNotice(engine.State.RunId, engine.State.DisplayTitle, _roundSpeakers.ToList(), preview, failed);
+        }
     }
 
     private void UpdateSummary(ConversationEngine engine)

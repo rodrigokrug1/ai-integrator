@@ -1,0 +1,69 @@
+@implements IDisposable
+@inject ChatManager Chats
+@inject IJSRuntime JS
+
+@* Avisos de resposta: notificação do navegador, som e contador no título da aba. A lógica fica em wwwroot/notify.js. *@
+<div class="notify-settings">
+    <span class="muted">Avisos</span>
+    @if (state.Permission == "denied")
+    {
+        <span class="toggle off" title="O navegador bloqueou as notificações deste site. Libere no cadeado da barra de endereço e recarregue a página.">🔕 bloqueadas</span>
+    }
+    else if (state.Permission != "unsupported")
+    {
+        <button class="toggle @(Notifying ? "" : "off")" @onclick="ToggleNotifications"
+                title="Notificação do sistema quando as IAs terminam de responder e você está em outra janela">
+            @(Notifying ? "🔔 ligados" : "🔕 desligados")
+        </button>
+    }
+    <button class="toggle @(state.Sound ? "" : "off")" @onclick="ToggleSound" title="Toca um som quando as IAs terminam de responder">
+        @(state.Sound ? "🔊 som" : "🔇 som")
+    </button>
+</div>
+
+@code {
+    private NotifyState state = new("default", true, true);
+
+    private bool Notifying => state.Permission == "granted" && state.Enabled;
+
+    protected override void OnInitialized()
+    {
+        Chats.AgentReplied += OnAgentReplied;
+        Chats.RoundEnded += OnRoundEnded;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        state = await JS.InvokeAsync<NotifyState>("iaNotify.state");
+        StateHasChanged();
+    }
+
+    private async Task ToggleNotifications() => state = await JS.InvokeAsync<NotifyState>("iaNotify.toggleNotifications");
+
+    private async Task ToggleSound() => state = await JS.InvokeAsync<NotifyState>("iaNotify.toggleSound");
+
+    private void OnAgentReplied(string chatId) => CallJs("iaNotify.agentReplied", chatId);
+
+    private void OnRoundEnded(ChatManager.RoundNotice notice) => CallJs("iaNotify.roundEnded", notice);
+
+    // Os eventos chegam de outra thread; a aba pode ter sido fechada nesse meio-tempo.
+    private void CallJs(string function, object argument) => _ = InvokeAsync(async () =>
+    {
+        try
+        {
+            await JS.InvokeVoidAsync(function, argument);
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or ObjectDisposedException)
+        {
+        }
+    });
+
+    public void Dispose()
+    {
+        Chats.AgentReplied -= OnAgentReplied;
+        Chats.RoundEnded -= OnRoundEnded;
+    }
+
+    private sealed record NotifyState(string Permission, bool Enabled, bool Sound);
+}

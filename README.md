@@ -43,6 +43,7 @@ Roda na sua máquina. É feito em .NET 10 e Blazor.
 - **Ferramentas do GitHub para as IAs via API** (*tool calling*): ler issues, PRs, diffs e CI, comentar e criar issues, só nos repositórios que você liberar.
 - **Anexos:** fotos, PDFs e arquivos de texto ou código, pelo 📎, colando com Ctrl+V ou arrastando para a caixa de mensagem.
 - **Vários projetos**, com importação e exportação em JSON, sem chaves.
+- **Avisos de resposta:** quando as IAs terminam de responder, o portal toca um som e mostra uma notificação do sistema (se você estiver em outra janela) ou um aviso no canto da tela (se estiver em outro chat). A aba mostra quantas falas novas chegaram, como "(2)". Liga e desliga em **Avisos**, no rodapé da lateral.
 - **Custo visível** em cada fala e no total do chat.
 - **Retomar qualquer chat** de onde parou: o estado é salvo depois de cada fala.
 
@@ -221,6 +222,24 @@ dotnet run --project src/AiIntegrator.Web
 
 O portal abre em **http://localhost:5199**.
 
+### Executável (sem IDE)
+
+Para abrir o portal com um duplo clique, sem Rider nem terminal:
+
+```powershell
+.\publicar.ps1
+```
+
+O script:
+- publica o portal em `publish\`, dentro do repositório;
+- cria o atalho **AI Integrator** na área de trabalho.
+
+Ao abrir, o portal sobe em `http://localhost:5199` e o navegador abre sozinho. Se já estiver rodando, o atalho só abre a página. Fechar a janela do console encerra o portal.
+
+- **Mesmos dados:** como o executável fica dentro do repositório, ele usa o mesmo `data\` (projetos e chaves) e o mesmo `runs\` (chats) do `dotnet run`. Para publicar em outra pasta, informe onde estão os dados em `DataRoot`, no `appsettings.json` ao lado do `.exe` (ex.: `"DataRoot": "D:\\projetos\\ai-integrator"`).
+- **Outra máquina:** `.\publicar.ps1 -SelfContained` inclui o runtime do .NET no pacote (cerca de 100 MB). As chaves de API não vão junto, porque são criptografadas para o seu usuário do Windows.
+- **Atualizar:** depois de um `git pull`, feche o portal e rode o script de novo.
+
 ### Primeiro projeto
 
 1. Clique em **Criar projeto**. Outra opção é importar `exemplos/projeto-exemplo.json` em **Projetos → Importar**.
@@ -334,9 +353,10 @@ src/
     Components/Pages/         Chat, Projetos, ProjetoEditar
     Components/Layout/        lateral com projetos e chats
     Services/                 ChatManager, PortalStore, ProjectTemplates, AgentTester, MarkdownRenderer, AttachmentTypes
-    wwwroot/                  app.css, chat.js (Enter para enviar, colar e arrastar anexos)
+    wwwroot/                  app.css, chat.js (Enter para enviar, anexos), notify.js (avisos de resposta)
   AiIntegrator/               console (opcional)
 exemplos/                     projeto e contexto de exemplo
+publicar.ps1                  gera o executável e o atalho na área de trabalho
 docs/imagens/                 imagens deste README
 ```
 
