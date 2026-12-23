@@ -24,6 +24,16 @@ public sealed class ClaudeCodeAgent(AgentConfig config, string workspace, string
     public string? ExportState() => _sessionId;
     public void ImportState(string state) => _sessionId = state;
 
+    public bool StartFreshSession()
+    {
+        _sessionId = null;
+        return true;
+    }
+
+    // Mensagens do Claude Code quando a conversa não cabe mais no contexto do modelo.
+    private static readonly string[] OverflowMarkers =
+        ["prompt is too long", "context limit", "context window", "context length"];
+
     public async Task<AgentReply> SendAsync(string message, IReadOnlyList<Attachment> attachments, CancellationToken ct)
     {
         // O Claude Code lê imagens e PDFs com a ferramenta Read. Os anexos ficam fora do repositório,
@@ -96,11 +106,18 @@ public sealed class ClaudeCodeAgent(AgentConfig config, string workspace, string
 
         using var doc = JsonDocument.Parse(stdout);
         var root = doc.RootElement;
+        var previousSession = _sessionId;
 
         if (root.TryGetProperty("session_id", out var sid))
             _sessionId = sid.GetString();
 
         var text = root.TryGetProperty("result", out var r) ? r.GetString() ?? "" : "";
+
+        // A sessão não cabe mais no contexto. Retomar de novo daria o mesmo erro (e o /compact também
+        // precisa carregar a sessão inteira), então quem chamou decide abrir uma sessão nova.
+        // A checagem pede texto curto para não confundir com uma resposta que só fala do assunto.
+        if (text.Length < 300 && OverflowMarkers.Any(m => text.Contains(m, StringComparison.OrdinalIgnoreCase)))
+            throw new ContextOverflowException(Name, previousSession ?? _sessionId);
         decimal? cost = root.TryGetProperty("total_cost_usd", out var c) && c.ValueKind == JsonValueKind.Number
             ? c.GetDecimal() : null;
 

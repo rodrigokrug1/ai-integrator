@@ -13,6 +13,23 @@ public interface IAgent
 
     /// <summary>Notifica o que o agente está fazendo durante a fala (ex.: chamada de ferramenta).</summary>
     Action<string>? OnActivity { get; set; }
+
+    /// <summary>
+    /// Descarta a sessão atual e começa uma nova na próxima fala. Usado quando a sessão passou do limite
+    /// de contexto e não pode mais ser retomada.
+    /// </summary>
+    /// <returns>false se o agente não tem sessão própria para trocar.</returns>
+    bool StartFreshSession() => false;
+}
+
+/// <summary>A sessão do agente passou do limite de contexto do modelo ("Prompt is too long").</summary>
+public sealed class ContextOverflowException(string agent, string? sessionId)
+    : Exception($"{agent}: a sessão passou do limite de contexto do modelo.")
+{
+    public string Agent { get; } = agent;
+
+    /// <summary>Sessão que estourou (para abrir no terminal, se quiser consultar).</summary>
+    public string? SessionId { get; } = sessionId;
 }
 
 /// <param name="Usage">Resumo de tokens (ex.: "in 12.345 (cache 10.000) / out 420"), quando disponível.</param>

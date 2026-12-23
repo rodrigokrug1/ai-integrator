@@ -181,7 +181,20 @@ public sealed class ConversationEngine
         try
         {
             var attachments = pending.SelectMany(m => m.Attachments ?? []).ToList();
-            reply = await agent.SendAsync(Format(pending), attachments, ct);
+            try
+            {
+                reply = await agent.SendAsync(Format(pending), attachments, ct);
+            }
+            catch (ContextOverflowException overflow) when (agent.StartFreshSession())
+            {
+                // Sessão nova, com o histórico recente do chat no lugar da memória perdida.
+                AddSystemMessage(
+                    $"A sessão de {agent.Name} passou do limite de contexto do modelo e não pode mais ser retomada. " +
+                    $"Abri uma sessão nova, com o histórico recente deste chat." +
+                    (overflow.SessionId is { } old ? $" A anterior continua salva (claude --resume {old})." : ""));
+                AgentActivity?.Invoke(agent.Name, "abrindo sessão nova");
+                reply = await agent.SendAsync(Recap(agent.Name) + Format(pending), attachments, ct);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -235,6 +248,42 @@ public sealed class ConversationEngine
     private void Persist()
     {
         lock (_sync) State.Save(_statePath);
+    }
+
+    /// <summary>Tamanho máximo do resumo enviado ao abrir uma sessão nova (caracteres).</summary>
+    private const int RecapMaxChars = 40_000;
+    private const int RecapMaxCharsPerMessage = 4_000;
+
+    /// <summary>
+    /// Histórico que o agente já tinha visto, das falas mais recentes para trás, até <see cref="RecapMaxChars"/>.
+    /// Falas longas são cortadas no meio, para manter começo e fim.
+    /// </summary>
+    private string Recap(string agentName)
+    {
+        List<TurnMessage> seen;
+        lock (_sync)
+            seen = State.Messages.Take(State.LastSeen.GetValueOrDefault(agentName)).ToList();
+        if (seen.Count == 0) return "";
+
+        var kept = new List<TurnMessage>();
+        var total = 0;
+        for (var i = seen.Count - 1; i >= 0; i--)
+        {
+            var m = seen[i];
+            var text = m.Text.Length <= RecapMaxCharsPerMessage
+                ? m.Text
+                : m.Text[..(RecapMaxCharsPerMessage / 2)] + "\n[...trecho omitido...]\n" + m.Text[^(RecapMaxCharsPerMessage / 2)..];
+            if (total + text.Length > RecapMaxChars && kept.Count > 0) break;
+            total += text.Length;
+            kept.Insert(0, m with { Text = text });
+        }
+
+        var omitted = seen.Count - kept.Count;
+        return "[Orquestrador]:\nEsta é uma sessão nova: a anterior passou do limite de contexto. " +
+               "Abaixo está o histórico recente deste chat" +
+               (omitted > 0 ? $" ({omitted} falas mais antigas omitidas)" : "") +
+               ". O que já foi feito no repositório continua lá; confira com git status e git log se precisar.\n\n" +
+               "=== Histórico ===\n\n" + Format(kept) + "\n\n=== Mensagens novas ===\n\n";
     }
 
     private static string Format(IEnumerable<TurnMessage> messages)
