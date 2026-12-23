@@ -23,6 +23,16 @@ if (IsListening(url))
     return;
 }
 
+// Log no console (uma linha por evento, com hora) e em logs\portal-AAAAMMDD.log, na pasta de dados.
+var logsDir = Path.Combine(PortalStore.ResolveRoot(builder.Configuration, builder.Environment.ContentRootPath), "logs");
+var fileLog = new FileLoggerProvider(logsDir);
+builder.Logging.AddSimpleConsole(o =>
+{
+    o.SingleLine = true;
+    o.TimestampFormat = "HH:mm:ss ";
+});
+builder.Logging.AddProvider(fileLog);
+
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 
 // Criptografa as chaves de API salvas no portal. No Windows, o anel de chaves fica no seu perfil, protegido por DPAPI.
@@ -35,6 +45,15 @@ builder.Services.AddSingleton<AgentTester>();
 builder.Services.AddSingleton<MarkdownRenderer>();
 
 var app = builder.Build();
+
+var log = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("AiIntegrator.Portal");
+AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+    log.LogCritical(e.ExceptionObject as Exception, "Erro não tratado. O portal vai fechar.");
+TaskScheduler.UnobservedTaskException += (_, e) =>
+{
+    log.LogError(e.Exception, "Erro em tarefa em segundo plano");
+    e.SetObserved();
+};
 
 if (!app.Environment.IsDevelopment())
     app.UseExceptionHandler("/Error", createScopeForErrors: true);
@@ -55,7 +74,15 @@ app.MapGet("/anexos/{chatId}/{fileName}", (string chatId, string fileName, ChatM
         ? Results.File(path, AttachmentTypes.Resolve(path) ?? "application/octet-stream", enableRangeProcessing: true)
         : Results.NotFound());
 
-if (openBrowser) app.Lifetime.ApplicationStarted.Register(() => OpenInBrowser(url));
+app.Lifetime.ApplicationStarted.Register(() =>
+{
+    log.LogInformation("Portal em {Url}. Log deste dia: {LogFile}", url, fileLog.CurrentFile);
+    if (OperatingSystem.IsWindows())
+    {
+        try { Console.Title = $"AI Integrator · {url}"; } catch (IOException) { }
+    }
+    if (openBrowser) OpenInBrowser(url);
+});
 
 app.Run();
 

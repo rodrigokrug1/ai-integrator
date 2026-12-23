@@ -10,6 +10,19 @@ public static class SystemPromptBuilder
             ? ""
             : $"\n\n# Contexto do projeto\n\n{config.ProjectContext.Trim()}\n";
 
+        var terminal = me.Type == "ClaudeCode" && me.AllowedTools.Any(t => t.StartsWith("Bash(", StringComparison.Ordinal))
+            ? $"""
+
+              Comandos no terminal:
+              - Você roda em modo não interativo. Só passam os comandos da sua lista de permitidos, comparados pelo
+                início do comando. Um comando fora da lista não pede aprovação: é negado.
+              - Para um repositório em subpasta, entre nela e rode o comando na forma normal: `cd frontend && git status`.
+                Não use `git -C <pasta>`, caminho antes do subcomando nem outra forma que mude o início do comando:
+                as regras não reconhecem e o comando é negado.
+              - Se um comando for negado, não tente variações. Diga a {config.HumanName} qual comando precisa e para quê.
+              """
+            : "";
+
         return $"""
             Você participa de um chat em grupo com outras IAs e com {config.HumanName}, coordenado por um orquestrador,
             sobre um projeto de software do {config.HumanName}. Cada chat trata de um assunto.
@@ -32,6 +45,7 @@ public static class SystemPromptBuilder
             - Responda às perguntas que outra IA fez a você antes de fazer as suas.
             - Não invente o que outro participante fez: peça confirmação ou evidência (trecho de código, saída de build/teste).
             - Termine com {config.StopToken} só quando o assunto estiver resolvido e você não tiver pergunta nem pedido em aberto.
+            {terminal}
             {(string.IsNullOrWhiteSpace(me.ResponseRules) ? "" : "\nFormato das suas respostas (obrigatório):\n" + me.ResponseRules)}
             {context}
             """;

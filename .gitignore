@@ -2,6 +2,7 @@ bin/
 obj/
 publish/
 runs/
+logs/
 data/
 _arquivos-antigos/
 .vs/

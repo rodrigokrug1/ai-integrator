@@ -27,6 +27,9 @@ public sealed class ConversationEngine
     /// <summary>O que um agente está fazendo (null = terminou a fala).</summary>
     public event Action<string, string?>? AgentActivity;
 
+    /// <summary>Cada chamada a um agente terminou, com sucesso ou erro (tempo, custo, exceção).</summary>
+    public event Action<AgentCallResult>? AgentCalled;
+
     public ConversationEngine(OrchestratorConfig config, IReadOnlyList<IAgent> agents, SessionState state, string runsDir)
     {
         Config = config;
@@ -178,6 +181,8 @@ public sealed class ConversationEngine
 
         AgentActivity?.Invoke(agent.Name, "pensando");
         AgentReply reply;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Exception? overflowError = null;
         try
         {
             var attachments = pending.SelectMany(m => m.Attachments ?? []).ToList();
@@ -187,6 +192,7 @@ public sealed class ConversationEngine
             }
             catch (ContextOverflowException overflow) when (agent.StartFreshSession())
             {
+                overflowError = overflow;
                 // Sessão nova, com o histórico recente do chat no lugar da memória perdida.
                 AddSystemMessage(
                     $"A sessão de {agent.Name} passou do limite de contexto do modelo e não pode mais ser retomada. " +
@@ -198,6 +204,7 @@ public sealed class ConversationEngine
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            AgentCalled?.Invoke(new AgentCallResult(agent.Name, watch.Elapsed, null, ex, overflowError is not null, overflowError));
             AddSystemMessage($"Falha ao chamar {agent.Name}: {ex.Message}");
             State.LastSeen[agent.Name] = State.Messages.Count;
             return false;
@@ -207,6 +214,7 @@ public sealed class ConversationEngine
             AgentActivity?.Invoke(agent.Name, null);
         }
 
+        AgentCalled?.Invoke(new AgentCallResult(agent.Name, watch.Elapsed, reply, null, overflowError is not null, overflowError));
         State.Costs[agent.Name] += reply.CostUsd ?? 0;
         State.AgentStates[agent.Name] = agent.ExportState();
         Add(new TurnMessage(agent.Name, reply.Text) { CostUsd = reply.CostUsd, Usage = reply.Usage });

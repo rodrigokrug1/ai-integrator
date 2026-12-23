@@ -128,6 +128,28 @@ public sealed class ClaudeCodeAgent(AgentConfig config, string workspace, string
             text = $"(Claude Code terminou com '{subtype}') {text}".Trim();
         }
 
-        return new AgentReply(text, cost);
+        return new AgentReply(text, cost, Failed: isError, Denied: Denials(root));
+    }
+
+    /// <summary>Lê "permission_denials" do resultado: o que as regras de permissão bloquearam nesta fala.</summary>
+    private static List<string> Denials(JsonElement root)
+    {
+        var denied = new List<string>();
+        if (!root.TryGetProperty("permission_denials", out var list) || list.ValueKind != JsonValueKind.Array)
+            return denied;
+
+        foreach (var item in list.EnumerateArray())
+        {
+            var tool = item.TryGetProperty("tool_name", out var t) ? t.GetString() ?? "?" : "?";
+            var detail = "";
+            if (item.TryGetProperty("tool_input", out var input) && input.ValueKind == JsonValueKind.Object)
+            {
+                detail = input.TryGetProperty("command", out var cmd) ? cmd.GetString() ?? ""
+                    : input.TryGetProperty("file_path", out var file) ? file.GetString() ?? ""
+                    : input.GetRawText();
+            }
+            denied.Add(detail.Length > 0 ? $"{tool}: {detail}" : tool);
+        }
+        return denied;
     }
 }

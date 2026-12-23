@@ -37,9 +37,7 @@ public sealed class PortalStore
         // Propósito mantido com o nome antigo (IaIntegrator): mudá-lo invalidaria as chaves já salvas.
         _protector = dataProtection.CreateProtector("IaIntegrator.ApiKeys.v1");
         _logger = logger;
-        RootDir = configuration["DataRoot"] is { Length: > 0 } configured
-            ? Path.GetFullPath(configured)
-            : FindRoot(env.ContentRootPath);
+        RootDir = ResolveRoot(configuration, env.ContentRootPath);
         _data = File.Exists(DataFile) ? Read() : new PortalData();
     }
 
@@ -175,6 +173,12 @@ public sealed class PortalStore
 
     private static OrchestratorConfig Clone(OrchestratorConfig project) =>
         JsonSerializer.Deserialize<OrchestratorConfig>(JsonSerializer.Serialize(project, JsonOptions), JsonOptions)!;
+
+    /// <summary>Pasta de dados (data\, runs\, logs\). Ordem de busca descrita no construtor.</summary>
+    public static string ResolveRoot(IConfiguration configuration, string contentRoot) =>
+        configuration["DataRoot"] is { Length: > 0 } configured
+            ? Path.GetFullPath(configured)
+            : FindRoot(contentRoot);
 
     /// <summary>Sobe a partir do projeto web até a pasta que contém src\AiIntegrator.Web.</summary>
     private static string FindRoot(string contentRoot)

@@ -239,6 +239,7 @@ Ao abrir, o portal sobe em `http://localhost:5199` e o navegador abre sozinho. S
 - **Mesmos dados:** como o executável fica dentro do repositório, ele usa o mesmo `data\` (projetos e chaves) e o mesmo `runs\` (chats) do `dotnet run`. Para publicar em outra pasta, informe onde estão os dados em `DataRoot`, no `appsettings.json` ao lado do `.exe` (ex.: `"DataRoot": "D:\\projetos\\ai-integrator"`).
 - **Outra máquina:** `.\publicar.ps1 -SelfContained` inclui o runtime do .NET no pacote (cerca de 100 MB). As chaves de API não vão junto, porque são criptografadas para o seu usuário do Windows.
 - **Atualizar:** depois de um `git pull`, feche o portal e rode o script de novo.
+- **Log:** a janela do console mostra cada rodada, cada fala (tempo, custo, tokens), comandos negados pelas regras do Claude Code, troca de sessão por estouro de contexto e erros com o detalhe completo. O mesmo log fica em `logs\portal-AAAAMMDD.log` (um arquivo por dia, guardado por 14 dias). Para ver também as ferramentas que as IAs chamam, troque `"AiIntegrator"` para `"Debug"` no `appsettings.json`.
 
 ### Primeiro projeto
 
@@ -352,7 +353,7 @@ src/
   AiIntegrator.Web/           portal Blazor
     Components/Pages/         Chat, Projetos, ProjetoEditar
     Components/Layout/        lateral com projetos e chats
-    Services/                 ChatManager, PortalStore, ProjectTemplates, AgentTester, MarkdownRenderer, AttachmentTypes
+    Services/                 ChatManager, PortalStore, ProjectTemplates, AgentTester, MarkdownRenderer, AttachmentTypes, FileLoggerProvider
     wwwroot/                  app.css, chat.js (Enter para enviar, anexos), notify.js (avisos de resposta)
   AiIntegrator/               console (opcional)
 exemplos/                     projeto e contexto de exemplo

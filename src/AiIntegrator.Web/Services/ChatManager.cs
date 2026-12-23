@@ -222,6 +222,7 @@ public sealed class ChatManager(PortalStore store, ILogger<ChatManager> logger)
         var engine = new ConversationEngine(project, AgentFactory.Create(project, store.ResolveApiKey), state, store.RunsDir(project));
         engine.MessageAdded += message => OnMessage(engine, message);
         engine.AgentActivity += OnActivity;
+        engine.AgentCalled += call => LogCall(engine, call);
         _open[state.RunId] = engine;
         UpdateSummary(engine);
         return engine;
@@ -297,6 +298,8 @@ public sealed class ChatManager(PortalStore store, ILogger<ChatManager> logger)
             _roundLastSystem = null;
         }
         Notify();
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        logger.LogInformation("[{Chat}] rodada iniciada", engine.State.DisplayTitle);
 
         _ = Task.Run(async () =>
         {
@@ -308,17 +311,21 @@ public sealed class ChatManager(PortalStore store, ILogger<ChatManager> logger)
             catch (OperationCanceledException)
             {
                 failed = true;
+                logger.LogWarning("[{Chat}] rodada interrompida por você", engine.State.DisplayTitle);
                 engine.AddSystemMessage("Rodada interrompida por você. O estado foi salvo.");
             }
             catch (Exception ex)
             {
                 failed = true;
-                logger.LogError(ex, "Falha na rodada do chat {Chat}", engine.State.RunId);
+                logger.LogError(ex, "[{Chat}] falha na rodada (chat {ChatId})", engine.State.DisplayTitle, engine.State.RunId);
                 engine.AddSystemMessage($"Erro na rodada: {ex.Message}");
             }
             finally
             {
                 var notice = BuildNotice(engine, failed);
+                logger.LogInformation("[{Chat}] rodada terminou em {Seconds:0}s. Falaram: {Speakers}",
+                    engine.State.DisplayTitle, started.Elapsed.TotalSeconds,
+                    notice.Speakers.Count > 0 ? string.Join(", ", notice.Speakers) : "ninguém");
                 lock (_sync)
                 {
                     RunningChatId = null;
@@ -362,6 +369,39 @@ public sealed class ChatManager(PortalStore store, ILogger<ChatManager> logger)
         if (replied) AgentReplied?.Invoke(engine.State.RunId);
     }
 
+    /// <summary>Uma linha por fala de agente; erros com a exceção completa (stack e stderr do Claude Code).</summary>
+    private void LogCall(ConversationEngine engine, Agents.AgentCallResult call)
+    {
+        var chat = engine.State.DisplayTitle;
+        var seconds = call.Elapsed.TotalSeconds;
+
+        if (call.Overflow is Agents.ContextOverflowException overflow)
+            logger.LogWarning("[{Chat}] {Agent}: a sessão {Session} passou do limite de contexto. Abri uma sessão nova com o histórico recente.",
+                chat, call.Agent, overflow.SessionId ?? "?");
+
+        if (call.Error is { } error)
+        {
+            logger.LogError(error, "[{Chat}] {Agent} falhou depois de {Seconds:0}s", chat, call.Agent, seconds);
+            return;
+        }
+
+        var reply = call.Reply!;
+        if (reply.Denied is { Count: > 0 } denied)
+            logger.LogWarning("[{Chat}] {Agent} teve {Count} ação(ões) negada(s) pelas regras de permissão:{Lines}",
+                chat, call.Agent, denied.Count, string.Concat(denied.Distinct().Select(d => "\n    - " + Shorten(d, 300))));
+        var cost = reply.CostUsd is { } c ? $"US$ {c:0.0000}" : "custo n/d";
+        var usage = string.IsNullOrWhiteSpace(reply.Usage) ? "" : $" · {reply.Usage}";
+        if (reply.Failed)
+            logger.LogWarning("[{Chat}] {Agent} terminou com erro em {Seconds:0}s · {Cost}{Usage}: {Text}",
+                chat, call.Agent, seconds, cost, usage, Shorten(reply.Text, 500));
+        else
+            logger.LogInformation("[{Chat}] {Agent} respondeu em {Seconds:0}s · {Cost}{Usage} · {Chars} caracteres",
+                chat, call.Agent, seconds, cost, usage, reply.Text.Length);
+    }
+
+    private static string Shorten(string text, int max) =>
+        text.Length <= max ? text : text[..max] + "...";
+
     private RoundNotice BuildNotice(ConversationEngine engine, bool failed)
     {
         lock (_sync)
@@ -389,6 +429,7 @@ public sealed class ChatManager(PortalStore store, ILogger<ChatManager> logger)
 
     private void OnActivity(string agent, string? activity)
     {
+        if (activity is not null) logger.LogDebug("{Agent}: {Activity}", agent, activity);
         lock (_activity)
         {
             if (activity is null) _activity.Remove(agent);
